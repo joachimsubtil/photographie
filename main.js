@@ -8,8 +8,8 @@ const mouse = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 // Accueil : des photos apparaissent sur le passage de la souris puis s'effacent.
 // Au doigt (pas de souris), elles apparaissent toutes seules, une après l'autre.
-// Sur ordinateur, tant que la souris n'a pas bougé, un curseur fantôme dessine vite un cœur
-// avec des photos, pour montrer qu'il suffit de bouger la souris.
+// Sur ordinateur, tant que la souris n'a pas bougé, un curseur fantôme traverse l'écran
+// en vague et laisse des photos sur son passage, pour montrer qu'il suffit de bouger la souris.
 const intro = document.querySelector('.intro');
 const layer = intro.querySelector('.trail');
 const trail = JSON.parse(document.getElementById('trail-data').textContent);
@@ -58,44 +58,33 @@ if (!calm) {
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(intro);
 
   if (mouse) {
-    // --- Curseur fantôme : il trace un cœur de photos autour du nom ---
+    // --- Curseur fantôme : il traverse l'écran en vague, comme une main qui bouge la souris ---
     const ghost = document.createElement('div');
     ghost.className = 'ghost';
     ghost.setAttribute('aria-hidden', 'true');
     ghost.innerHTML = '<span class="cursor-frame"></span><span class="cursor-dot"></span><span class="ghost-label">Bougez la souris</span>';
     intro.append(ghost);
 
-    // un point du cœur : p va de 0 à 1, départ au creux du haut, puis lobe droit, pointe, lobe gauche
-    const heart = (p) => {
+    const PASS = 2000;    // durée d'une traversée, en ms
+    const PAUSE = 1800;   // pause avant de repartir dans l'autre sens
+    const GAP = 200;      // une photo tous les ~200 px, presque comme avec la vraie souris
+
+    // un point de la vague : p va de 0 à 1, dir = 1 (gauche → droite) ou -1 (droite → gauche)
+    const wave = (p, dir) => {
       const box = intro.getBoundingClientRect();
-      const a = p * Math.PI * 2;
-      const s = Math.min(box.height * 0.6 / 29, box.width * 0.6 / 32);
+      const e = 0.5 - Math.cos(Math.PI * p) / 2;               // démarre et finit en douceur
+      const u = dir > 0 ? e : 1 - e;
       return [
-        box.width / 2 + s * 16 * Math.sin(a) ** 3,
-        box.height / 2 - s * (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a) + 2.5),
+        box.width * (0.12 + 0.76 * u),
+        box.height * (0.5 + 0.2 * Math.sin(u * Math.PI * 3)),   // une vague et demie
       ];
     };
 
-    const LOOP = 2400;    // durée d'un cœur, en ms
-    const HOLD = 700;     // le cœur complet reste affiché un instant avant de s'effacer
-    const PAUSE = 1300;   // pause entre deux cœurs
-    const PHOTOS = 16;    // nombre de photos qui dessinent le cœur
     let p = 0;
+    let dir = 1;
     let pausedFor = 0;
     let lastT = 0;
     let running = true;
-    // écart entre deux photos : le tour du cœur divisé par le nombre de photos
-    const spacing = () => {
-      let len = 0;
-      let [px, py] = heart(0);
-      for (let i = 1; i <= 200; i++) {
-        const [qx, qy] = heart(i / 200);
-        len += Math.hypot(qx - px, qy - py);
-        px = qx; py = qy;
-      }
-      return len / PHOTOS;
-    };
-    let gap = spacing();
 
     const step = (now) => {
       if (!running) return;
@@ -104,23 +93,18 @@ if (!calm) {
       if (visible && !document.hidden) {
         if (pausedFor > 0) {
           pausedFor -= dt;
-          if (pausedFor <= 0) {                // on repart pour un nouveau cœur
-            p = 0;
-            gap = spacing();
-            lastX = null;
-          }
+          if (pausedFor <= 0) { p = 0; dir = -dir; lastX = null; }   // on repart dans l'autre sens
         } else {
-          p = Math.min(1, p + dt / LOOP);
-          const [x, y] = heart(p);
+          p = Math.min(1, p + dt / PASS);
+          const [x, y] = wave(p, dir);
           ghost.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-          // petites photos posées à intervalles réguliers : elles restent toutes jusqu'à la fin
-          // du tracé, puis s'effacent ensemble, pour que le cœur entier se lise
-          if (p < 1 && (lastX === null || Math.hypot(x - lastX, y - lastY) >= gap)) {
-            drop(x, y, 0.42, (1 - p) * LOOP + HOLD);
+          ghost.classList.toggle('flip', x > intro.clientWidth * 0.7);   // l'étiquette passe à gauche près du bord droit
+          if (lastX === null || Math.hypot(x - lastX, y - lastY) > GAP) {
+            drop(x, y);
             lastX = x;
             lastY = y;
           }
-          if (p >= 1) pausedFor = HOLD + PAUSE;
+          if (p >= 1) pausedFor = PAUSE;
         }
       }
       requestAnimationFrame(step);
@@ -134,7 +118,7 @@ if (!calm) {
 
     setTimeout(() => {
       if (moved) return;
-      const [x, y] = heart(0);
+      const [x, y] = wave(0, dir);
       ghost.style.transform = `translate(${x}px, ${y}px)`;
       ghost.classList.add('is-on');
       requestAnimationFrame(step);
