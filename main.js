@@ -58,82 +58,107 @@ if (!calm) {
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(intro);
 
   if (mouse) {
-    // --- Curseur fantôme : il trace un cœur autour du nom et laisse des photos derrière lui ---
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const line = document.createElementNS(svgNS, 'svg');
-    line.setAttribute('class', 'ghost-line');
-    const path = document.createElementNS(svgNS, 'path');
-    line.append(path);
-    layer.prepend(line);                       // sous les photos
+    // --- Curseur fantôme : il trace vite un cœur, et des photos se posent tout le long ---
     const ghost = document.createElement('div');
     ghost.className = 'ghost';
     ghost.setAttribute('aria-hidden', 'true');
     ghost.innerHTML = '<span class="cursor-frame"></span><span class="cursor-dot"></span><span class="ghost-label">Bougez la souris</span>';
     intro.append(ghost);
 
-    // un point du cœur : p va de 0 à 1, départ au creux du haut, puis lobe droit, pointe, lobe gauche
-    const heart = (p) => {
+    // forme du cœur (équation classique), avec une table pour avancer à vitesse régulière
+    const shape = (a) => [
+      16 * Math.sin(a) ** 3,
+      -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) - 2.5,
+    ];
+    const SAMPLES = 720;
+    const table = [0];
+    for (let i = 1, prev = shape(0); i <= SAMPLES; i++) {
+      const pt = shape((i / SAMPLES) * Math.PI * 2);
+      table.push(table[i - 1] + Math.hypot(pt[0] - prev[0], pt[1] - prev[1]));
+      prev = pt;
+    }
+    const LENGTH = table[SAMPLES];
+    // p (de 0 à 1) = part du contour déjà parcourue → point du cœur, en px dans le premier écran
+    const heartAt = (p) => {
+      const target = p * LENGTH;
+      let i = 1;
+      while (i < SAMPLES && table[i] < target) i++;
+      const f = (target - table[i - 1]) / (table[i] - table[i - 1] || 1);
+      const [ux, uy] = shape(((i - 1 + f) / SAMPLES) * Math.PI * 2);
       const box = intro.getBoundingClientRect();
-      const a = p * Math.PI * 2;
-      const s = Math.min(box.height * 0.6 / 29, box.width * 0.6 / 32);
-      return [
-        box.width / 2 + s * 16 * Math.sin(a) ** 3,
-        box.height / 2 - s * (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a) + 2.5),
-      ];
+      const k = Math.min(box.height * 0.56 / 29, box.width * 0.5 / 32);
+      return { x: box.width / 2 + ux * k, y: box.height / 2 + uy * k, k };
     };
 
-    const LOOP = 5200;    // durée d'un cœur, en ms
-    const PAUSE = 1100;   // pause entre deux cœurs
-    let p = 0;
-    let pausedFor = 0;
-    let points = [];
-    let lastT = 0;
+    const COUNT = 24;     // nombre de photos qui dessinent le cœur
+    const TRACE = 1300;   // temps pour tracer le cœur, en ms
+    const HOLD = 1200;    // le cœur complet reste affiché
+    const PAUSE = 2200;   // pause avant le cœur suivant
+    let pics = [];
     let running = true;
 
-    const step = (now) => {
+    const place = (p) => {
+      const { x, y, k } = heartAt(p);
+      const size = Math.round((LENGTH * k / COUNT) * 1.1);    // photos carrées qui se touchent
+      const t = trail[next++ % trail.length];
+      const img = document.createElement('img');
+      img.src = srcOf(t);
+      img.alt = '';
+      img.className = 'heart-pic';
+      img.style.width = img.style.height = `${size}px`;
+      img.style.left = `${x}px`;
+      img.style.top = `${y}px`;
+      img.style.zIndex = depth++;
+      layer.append(img);
+      img.getBoundingClientRect();
+      img.classList.add('in');
+      pics.push(img);
+    };
+
+    const clear = () => {
+      pics.forEach((img, i) => setTimeout(() => {
+        img.classList.add('out');
+        setTimeout(() => img.remove(), 400);
+      }, i * 25));
+      pics = [];
+    };
+
+    const loop = () => {
       if (!running) return;
-      const dt = Math.min(50, now - (lastT || now));
-      lastT = now;
-      if (visible && !document.hidden) {
-        if (pausedFor > 0) {
-          pausedFor -= dt;
-          if (pausedFor <= 0) {                // on repart pour un nouveau cœur
-            p = 0; points = []; path.setAttribute('d', '');
-            line.classList.remove('fade');
-            lastX = null;
-          }
-        } else {
-          p = Math.min(1, p + dt / LOOP);
-          const [x, y] = heart(p);
-          ghost.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-          points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-          path.setAttribute('d', `M${points.join('L')}`);
-          // une photo un peu plus petite que d'habitude tous les ~150 px, pour que le cœur se lise
-          if (lastX === null || Math.hypot(x - lastX, y - lastY) > 150) {
-            drop(x, y, 0.8);
-            lastX = x;
-            lastY = y;
-          }
-          if (p >= 1) { pausedFor = PAUSE; line.classList.add('fade'); }
-        }
-      }
+      if (!visible || document.hidden) { setTimeout(loop, 400); return; }
+      let placed = 0;
+      let t0 = 0;
+      const step = (now) => {
+        if (!running) return;
+        t0 = t0 || now;
+        const p = Math.min(1, (now - t0) / TRACE);
+        const { x, y } = heartAt(p);
+        ghost.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        while (placed < COUNT && p >= placed / COUNT) place(placed++ / COUNT);
+        if (p < 1) { requestAnimationFrame(step); return; }
+        setTimeout(() => {
+          if (!running) return;
+          clear();
+          setTimeout(loop, PAUSE);
+        }, HOLD);
+      };
       requestAnimationFrame(step);
     };
 
     const stopDemo = () => {
       running = false;
       ghost.classList.remove('is-on');
-      line.classList.add('fade');
-      setTimeout(() => { ghost.remove(); line.remove(); }, 700);
+      clear();
+      setTimeout(() => ghost.remove(), 600);
     };
 
     setTimeout(() => {
       if (moved) return;
-      const [x, y] = heart(0);
+      const { x, y } = heartAt(0);
       ghost.style.transform = `translate(${x}px, ${y}px)`;
       ghost.classList.add('is-on');
-      requestAnimationFrame(step);
-    }, 800);
+      loop();
+    }, 700);
 
     intro.addEventListener('mousemove', (e) => {
       if (!moved) { moved = true; stopDemo(); lastX = null; }
