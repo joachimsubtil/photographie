@@ -8,6 +8,8 @@ const mouse = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 // Accueil : des photos apparaissent sur le passage de la souris puis s'effacent.
 // Au doigt (pas de souris), elles apparaissent toutes seules, une après l'autre.
+// Sur ordinateur, tant que la souris n'a pas bougé, un curseur fantôme dessine un cœur
+// en semant des photos, pour montrer qu'il suffit de bouger la souris.
 const intro = document.querySelector('.intro');
 const layer = intro.querySelector('.trail');
 const trail = JSON.parse(document.getElementById('trail-data').textContent);
@@ -25,12 +27,12 @@ window.addEventListener('load', () => trail.slice(8).forEach((t) => { new Image(
 let next = 0;
 let depth = 1;
 
-const drop = (x, y) => {
+const drop = (x, y, scale = 1) => {
   const t = trail[next++ % trail.length];
   const [, w, h] = t;
   const box = intro.getBoundingClientRect();
   // taille selon l'écran : les photos en largeur un peu plus grandes que celles en hauteur
-  const base = Math.min(box.width, 1600) * (mouse ? 0.15 : 0.5);
+  const base = Math.min(box.width, 1600) * (mouse ? 0.15 : 0.5) * scale;
   const width = w >= h ? base * 1.25 : base * 0.85;
   const img = document.createElement('img');
   img.src = srcOf(t);
@@ -52,9 +54,89 @@ if (!calm) {
   let lastX = null;
   let lastY = null;
   let moved = false;
+  let visible = true;
+  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(intro);
+
   if (mouse) {
+    // --- Curseur fantôme : il trace un cœur autour du nom et laisse des photos derrière lui ---
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const line = document.createElementNS(svgNS, 'svg');
+    line.setAttribute('class', 'ghost-line');
+    const path = document.createElementNS(svgNS, 'path');
+    line.append(path);
+    layer.prepend(line);                       // sous les photos
+    const ghost = document.createElement('div');
+    ghost.className = 'ghost';
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.innerHTML = '<span class="cursor-frame"></span><span class="cursor-dot"></span><span class="ghost-label">Bougez la souris</span>';
+    intro.append(ghost);
+
+    // un point du cœur : p va de 0 à 1, départ au creux du haut, puis lobe droit, pointe, lobe gauche
+    const heart = (p) => {
+      const box = intro.getBoundingClientRect();
+      const a = p * Math.PI * 2;
+      const s = Math.min(box.height * 0.6 / 29, box.width * 0.6 / 32);
+      return [
+        box.width / 2 + s * 16 * Math.sin(a) ** 3,
+        box.height / 2 - s * (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a) + 2.5),
+      ];
+    };
+
+    const LOOP = 5200;    // durée d'un cœur, en ms
+    const PAUSE = 1100;   // pause entre deux cœurs
+    let p = 0;
+    let pausedFor = 0;
+    let points = [];
+    let lastT = 0;
+    let running = true;
+
+    const step = (now) => {
+      if (!running) return;
+      const dt = Math.min(50, now - (lastT || now));
+      lastT = now;
+      if (visible && !document.hidden) {
+        if (pausedFor > 0) {
+          pausedFor -= dt;
+          if (pausedFor <= 0) {                // on repart pour un nouveau cœur
+            p = 0; points = []; path.setAttribute('d', '');
+            line.classList.remove('fade');
+            lastX = null;
+          }
+        } else {
+          p = Math.min(1, p + dt / LOOP);
+          const [x, y] = heart(p);
+          ghost.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+          points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+          path.setAttribute('d', `M${points.join('L')}`);
+          // une photo un peu plus petite que d'habitude tous les ~150 px, pour que le cœur se lise
+          if (lastX === null || Math.hypot(x - lastX, y - lastY) > 150) {
+            drop(x, y, 0.8);
+            lastX = x;
+            lastY = y;
+          }
+          if (p >= 1) { pausedFor = PAUSE; line.classList.add('fade'); }
+        }
+      }
+      requestAnimationFrame(step);
+    };
+
+    const stopDemo = () => {
+      running = false;
+      ghost.classList.remove('is-on');
+      line.classList.add('fade');
+      setTimeout(() => { ghost.remove(); line.remove(); }, 700);
+    };
+
+    setTimeout(() => {
+      if (moved) return;
+      const [x, y] = heart(0);
+      ghost.style.transform = `translate(${x}px, ${y}px)`;
+      ghost.classList.add('is-on');
+      requestAnimationFrame(step);
+    }, 800);
+
     intro.addEventListener('mousemove', (e) => {
-      moved = true;
+      if (!moved) { moved = true; stopDemo(); lastX = null; }
       const box = intro.getBoundingClientRect();
       const x = e.clientX - box.left;
       const y = e.clientY - box.top;
@@ -65,19 +147,17 @@ if (!calm) {
         lastY = y;
       }
     });
+  } else {
+    // au doigt : les photos défilent toutes seules
+    const auto = () => {
+      if (visible && !document.hidden) {
+        const box = intro.getBoundingClientRect();
+        drop(box.width * (0.15 + Math.random() * 0.7), box.height * (0.18 + Math.random() * 0.64));
+      }
+      setTimeout(auto, 1700);
+    };
+    setTimeout(auto, 500);
   }
-
-  // au doigt, ou tant que la souris n'a pas encore bougé : les photos défilent toutes seules
-  let visible = true;
-  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(intro);
-  const auto = () => {
-    if (visible && !moved && !document.hidden) {
-      const box = intro.getBoundingClientRect();
-      drop(box.width * (0.15 + Math.random() * 0.7), box.height * (0.18 + Math.random() * 0.64));
-    }
-    if (!mouse || !moved) setTimeout(auto, mouse ? 1500 : 1700);
-  };
-  setTimeout(auto, mouse ? 1600 : 500);
 }
 
 // Le bandeau hors terrain arrive en fondu quand il entre à l'écran

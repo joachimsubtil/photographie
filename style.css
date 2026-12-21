@@ -68,6 +68,18 @@ a { color: inherit; text-decoration: none; }
 .trail img.in { opacity: 1; scale: 1; }
 .trail img.out { opacity: 0; scale: .96; transition-duration: .35s; }
 .intro h1, .intro .role { position: relative; z-index: 1; }
+/* Curseur fantôme (ordinateur) : tant que la souris n'a pas bougé, il dessine un cœur
+   en semant des photos, pour montrer qu'il suffit de bouger la souris */
+.ghost { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity .5s; }
+.ghost.is-on { opacity: 1; }
+.ghost > span { position: absolute; left: 0; top: 0; }
+.ghost-label {
+  translate: 24px 18px; white-space: nowrap; padding: 6px 11px; border-radius: 999px;
+  background: #ff3b2f; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase;
+}
+.ghost-line { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; transition: opacity .7s; }
+.ghost-line path { fill: none; stroke: #ff3b2f; stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 1 7; opacity: .8; }
+.ghost-line.fade { opacity: 0; }
 @keyframes nudge { 50% { transform: translateY(6px); } }
 
 /* ---------- Prochainement : les prochains événements couverts ---------- */
